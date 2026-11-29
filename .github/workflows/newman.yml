@@ -11,11 +11,18 @@ on:
 permissions:
   contents: read
 
+# Один деплой Pages за раз; незавершений деплой не скасовуємо
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
   newman:
     name: Run Postman collection
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      report: ${{ steps.check.outputs.exists }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,15 +32,37 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install Newman 6
-        run: npm install -g newman@6
+      - name: Install Newman 6 and htmlextra reporter
+        run: npm install -g newman@6 newman-reporter-htmlextra@1
 
       - name: Run collection
         run: |
-          mkdir -p results
+          mkdir -p results reports
           newman run collections/petstore-collection.json \
-            --reporters cli,json \
-            --reporter-json-export results/result.json
+            --reporters cli,json,htmlextra \
+            --reporter-json-export results/result.json \
+            --reporter-htmlextra-export reports/index.html \
+            --reporter-htmlextra-title "Petstore API Regression"
+
+      # Далі кроки виконуються і тоді, коли assertions впали (job при цьому лишається червоним)
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f results/result.json ]; then
+            jq -r '"### Newman: assertions \(.run.stats.assertions.total) total, \(.run.stats.assertions.failed) failed (requests \(.run.stats.requests.total), failed \(.run.stats.requests.failed))"' results/result.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Newman: result.json не створено" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check HTML report exists
+        id: check
+        if: always()
+        run: |
+          if [ -f reports/index.html ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload Newman JSON report
         if: always()
@@ -42,3 +71,34 @@ jobs:
           name: newman-report
           path: results/result.json
           if-no-files-found: error
+
+      - name: Upload Newman HTML report
+        if: always() && steps.check.outputs.exists == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: newman-html-report
+          path: reports/index.html
+          if-no-files-found: error
+
+      - name: Upload report for GitHub Pages
+        if: always() && steps.check.outputs.exists == 'true' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: reports
+
+  deploy:
+    name: Publish report to GitHub Pages
+    needs: newman
+    # Публікуємо навіть якщо assertions впали, але не при скасуванні і не без звіту
+    if: ${{ always() && github.ref == 'refs/heads/main' && needs.newman.outputs.report == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
