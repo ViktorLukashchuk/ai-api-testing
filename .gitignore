@@ -1,0 +1,19 @@
+# Артефакти прогонів (папки зберігаються через .gitkeep)
+results/*
+reports/*
+!results/.gitkeep
+!reports/.gitkeep
+
+# Секрети та локальні середовища
+.env
+*.env
+*.postman_environment.json
+*.secret.json
+
+# Node / ОС / редактори
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

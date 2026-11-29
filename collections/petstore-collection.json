@@ -1,0 +1,538 @@
+{
+  "info": {
+    "_postman_id": "7c1f2a54-3b8e-4d0a-9e6f-5a2d8c4b1e90",
+    "name": "Petstore API Regression",
+    "description": "Регресійний сценарій для Swagger Petstore (OpenAPI 3.0): Create -> Get -> Update -> Get -> Delete -> Verify deletion. Запис створюється з унікальним petId і видаляється наприкінці.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Create pet",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/pet",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "pet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": {{petId}},\n  \"name\": \"{{petName}}\",\n  \"category\": { \"id\": 1, \"name\": \"regression-dogs\" },\n  \"photoUrls\": [\"https://example.com/photos/{{petId}}.jpg\"],\n  \"tags\": [{ \"id\": 1, \"name\": \"regression\" }],\n  \"status\": \"available\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Унікальний int64-id (< 2^53, безпечно для JS): мс * 1000 + випадкові 0..999",
+              "const petId = Date.now() * 1000 + Math.floor(Math.random() * 1000);",
+              "pm.collectionVariables.set('petId', String(petId));",
+              "pm.collectionVariables.set('petName', `regression-pet-${petId}`);",
+              "pm.collectionVariables.set('updatedName', `regression-pet-${petId}-updated`);",
+              "pm.collectionVariables.set('petDeleted', 'false');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Час відповіді < 5000 мс', function () {",
+              "    pm.expect(pm.response.responseTime).to.be.below(5000);",
+              "});",
+              "pm.test('Content-Type: application/json', function () {",
+              "    pm.response.to.have.header('Content-Type');",
+              "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+              "});",
+              "const petSchema = {",
+              "    type: 'object',",
+              "    required: ['id', 'name', 'photoUrls'],",
+              "    properties: {",
+              "        id: { type: 'integer' },",
+              "        name: { type: 'string' },",
+              "        category: {",
+              "            type: 'object',",
+              "            properties: { id: { type: 'integer' }, name: { type: 'string' } }",
+              "        },",
+              "        photoUrls: { type: 'array', items: { type: 'string' } },",
+              "        tags: {",
+              "            type: 'array',",
+              "            items: {",
+              "                type: 'object',",
+              "                properties: { id: { type: 'integer' }, name: { type: 'string' } }",
+              "            }",
+              "        },",
+              "        status: { type: 'string', enum: ['available', 'pending', 'sold'] }",
+              "    }",
+              "};",
+              "const petId = Number(pm.collectionVariables.get('petId'));",
+              "",
+              "pm.test('Статус 200 (Successful operation)', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Схема відповіді відповідає Pet', function () {",
+              "    pm.response.to.have.jsonSchema(petSchema);",
+              "});",
+              "pm.test('Дані узгоджені із запитом', function () {",
+              "    const j = pm.response.json();",
+              "    pm.expect(j.id).to.eql(petId);",
+              "    pm.expect(j.name).to.eql(pm.collectionVariables.get('petName'));",
+              "    pm.expect(j.status).to.eql('available');",
+              "    pm.expect(j.category).to.eql({ id: 1, name: 'regression-dogs' });",
+              "    pm.expect(j.photoUrls).to.eql([`https://example.com/photos/${petId}.jpg`]);",
+              "    pm.expect(j.tags).to.eql([{ id: 1, name: 'regression' }]);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Get pet",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/pet/{{petId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "pet",
+            "{{petId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Час відповіді < 5000 мс', function () {",
+              "    pm.expect(pm.response.responseTime).to.be.below(5000);",
+              "});",
+              "pm.test('Content-Type: application/json', function () {",
+              "    pm.response.to.have.header('Content-Type');",
+              "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+              "});",
+              "const petSchema = {",
+              "    type: 'object',",
+              "    required: ['id', 'name', 'photoUrls'],",
+              "    properties: {",
+              "        id: { type: 'integer' },",
+              "        name: { type: 'string' },",
+              "        category: {",
+              "            type: 'object',",
+              "            properties: { id: { type: 'integer' }, name: { type: 'string' } }",
+              "        },",
+              "        photoUrls: { type: 'array', items: { type: 'string' } },",
+              "        tags: {",
+              "            type: 'array',",
+              "            items: {",
+              "                type: 'object',",
+              "                properties: { id: { type: 'integer' }, name: { type: 'string' } }",
+              "            }",
+              "        },",
+              "        status: { type: 'string', enum: ['available', 'pending', 'sold'] }",
+              "    }",
+              "};",
+              "const petId = Number(pm.collectionVariables.get('petId'));",
+              "",
+              "pm.test('Статус 200 (successful operation)', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Схема відповіді відповідає Pet', function () {",
+              "    pm.response.to.have.jsonSchema(petSchema);",
+              "});",
+              "pm.test('Отриманий запис збігається зі створеним', function () {",
+              "    const j = pm.response.json();",
+              "    pm.expect(j.id).to.eql(petId);",
+              "    pm.expect(j.name).to.eql(pm.collectionVariables.get('petName'));",
+              "    pm.expect(j.status).to.eql('available');",
+              "    pm.expect(j.category).to.eql({ id: 1, name: 'regression-dogs' });",
+              "    pm.expect(j.photoUrls).to.eql([`https://example.com/photos/${petId}.jpg`]);",
+              "    pm.expect(j.tags).to.eql([{ id: 1, name: 'regression' }]);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Update pet",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/pet",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "pet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": {{petId}},\n  \"name\": \"{{updatedName}}\",\n  \"category\": { \"id\": 1, \"name\": \"regression-dogs\" },\n  \"photoUrls\": [\"https://example.com/photos/{{petId}}.jpg\"],\n  \"tags\": [{ \"id\": 2, \"name\": \"updated\" }],\n  \"status\": \"sold\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Час відповіді < 5000 мс', function () {",
+              "    pm.expect(pm.response.responseTime).to.be.below(5000);",
+              "});",
+              "pm.test('Content-Type: application/json', function () {",
+              "    pm.response.to.have.header('Content-Type');",
+              "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+              "});",
+              "const petSchema = {",
+              "    type: 'object',",
+              "    required: ['id', 'name', 'photoUrls'],",
+              "    properties: {",
+              "        id: { type: 'integer' },",
+              "        name: { type: 'string' },",
+              "        category: {",
+              "            type: 'object',",
+              "            properties: { id: { type: 'integer' }, name: { type: 'string' } }",
+              "        },",
+              "        photoUrls: { type: 'array', items: { type: 'string' } },",
+              "        tags: {",
+              "            type: 'array',",
+              "            items: {",
+              "                type: 'object',",
+              "                properties: { id: { type: 'integer' }, name: { type: 'string' } }",
+              "            }",
+              "        },",
+              "        status: { type: 'string', enum: ['available', 'pending', 'sold'] }",
+              "    }",
+              "};",
+              "const petId = Number(pm.collectionVariables.get('petId'));",
+              "",
+              "pm.test('Статус 200 (Successful operation)', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Схема відповіді відповідає Pet', function () {",
+              "    pm.response.to.have.jsonSchema(petSchema);",
+              "});",
+              "pm.test('Відповідь містить оновлені дані, id не змінився', function () {",
+              "    const j = pm.response.json();",
+              "    pm.expect(j.id).to.eql(petId);",
+              "    pm.expect(j.name).to.eql(pm.collectionVariables.get('updatedName'));",
+              "    pm.expect(j.name).to.not.eql(pm.collectionVariables.get('petName'));",
+              "    pm.expect(j.status).to.eql('sold');",
+              "    pm.expect(j.tags).to.eql([{ id: 2, name: 'updated' }]);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Get pet (after update)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/pet/{{petId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "pet",
+            "{{petId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Час відповіді < 5000 мс', function () {",
+              "    pm.expect(pm.response.responseTime).to.be.below(5000);",
+              "});",
+              "pm.test('Content-Type: application/json', function () {",
+              "    pm.response.to.have.header('Content-Type');",
+              "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+              "});",
+              "const petSchema = {",
+              "    type: 'object',",
+              "    required: ['id', 'name', 'photoUrls'],",
+              "    properties: {",
+              "        id: { type: 'integer' },",
+              "        name: { type: 'string' },",
+              "        category: {",
+              "            type: 'object',",
+              "            properties: { id: { type: 'integer' }, name: { type: 'string' } }",
+              "        },",
+              "        photoUrls: { type: 'array', items: { type: 'string' } },",
+              "        tags: {",
+              "            type: 'array',",
+              "            items: {",
+              "                type: 'object',",
+              "                properties: { id: { type: 'integer' }, name: { type: 'string' } }",
+              "            }",
+              "        },",
+              "        status: { type: 'string', enum: ['available', 'pending', 'sold'] }",
+              "    }",
+              "};",
+              "const petId = Number(pm.collectionVariables.get('petId'));",
+              "",
+              "pm.test('Статус 200 (successful operation)', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Схема відповіді відповідає Pet', function () {",
+              "    pm.response.to.have.jsonSchema(petSchema);",
+              "});",
+              "pm.test('Оновлення збережено на сервері', function () {",
+              "    const j = pm.response.json();",
+              "    pm.expect(j.id).to.eql(petId);",
+              "    pm.expect(j.name).to.eql(pm.collectionVariables.get('updatedName'));",
+              "    pm.expect(j.status).to.eql('sold');",
+              "    pm.expect(j.tags).to.eql([{ id: 2, name: 'updated' }]);",
+              "});",
+              "pm.test('Неоновлені поля не втрачено', function () {",
+              "    const j = pm.response.json();",
+              "    pm.expect(j.category).to.eql({ id: 1, name: 'regression-dogs' });",
+              "    pm.expect(j.photoUrls).to.eql([`https://example.com/photos/${petId}.jpg`]);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Delete pet",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/pet/{{petId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "pet",
+            "{{petId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Час відповіді < 5000 мс', function () {",
+              "    pm.expect(pm.response.responseTime).to.be.below(5000);",
+              "});",
+              "pm.test('Статус 200 (Pet deleted)', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Відповідь не містить JSON-об\\'єкта Pet з нашим id', function () {",
+              "    let leaked = false;",
+              "    try {",
+              "        const j = pm.response.json();",
+              "        leaked = j && Number(j.id) === Number(pm.collectionVariables.get('petId')) && j.name !== undefined;",
+              "    } catch (e) { /* текстова відповідь — це нормально */ }",
+              "    pm.expect(leaked).to.be.false;",
+              "});",
+              "if (pm.response.code === 200) {",
+              "    pm.collectionVariables.set('petDeleted', 'true');",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Verify deletion",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/pet/{{petId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "pet",
+            "{{petId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Час відповіді < 5000 мс', function () {",
+              "    pm.expect(pm.response.responseTime).to.be.below(5000);",
+              "});",
+              "pm.test('Статус 404 (Pet not found) — запис видалено', function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test('Відповідь не містить даних видаленого запису', function () {",
+              "    const petId = Number(pm.collectionVariables.get('petId'));",
+              "    let found = false;",
+              "    try {",
+              "        const j = pm.response.json();",
+              "        found = j && Number(j.id) === petId && j.photoUrls !== undefined;",
+              "    } catch (e) { /* текстова відповідь — це нормально */ }",
+              "    pm.expect(found).to.be.false;",
+              "});",
+              "pm.test('Прибирання виконано (запис видалено і підтверджено)', function () {",
+              "    pm.expect(pm.collectionVariables.get('petDeleted')).to.eql('true');",
+              "});",
+              "// Успішний шлях: страхувальний крок Cleanup не потрібен",
+              "postman.setNextRequest(null);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Cleanup (safety net)",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/pet/{{petId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "pet",
+            "{{petId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Cleanup: статус 200 (DELETE ідемпотентний)', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.collectionVariables.set('petDeleted', 'true');"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Якщо крок ланцюга впав (не 200 / не 404 на Verify), одразу йдемо на Cleanup,",
+          "// щоб не залишити створений запис на сервері.",
+          "const chain = ['1. Create pet', '2. Get pet', '3. Update pet', '4. Get pet (after update)', '5. Delete pet'];",
+          "if (chain.includes(pm.info.requestName) && pm.response.code !== 200) {",
+          "    postman.setNextRequest('7. Cleanup (safety net)');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://petstore3.swagger.io/api/v3",
+      "type": "string"
+    },
+    {
+      "key": "petId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "petName",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "updatedName",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "petDeleted",
+      "value": "false",
+      "type": "string"
+    }
+  ]
+}
