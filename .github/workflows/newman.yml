@@ -6,7 +6,14 @@ on:
     paths:
       - collections/petstore-collection.json
       - .github/workflows/newman.yml
+  schedule:
+    - cron: "0 7 * * 1" # щопонеділка о 07:00 UTC; лише з Jira-gate
   workflow_dispatch:
+    inputs:
+      jira_gate:
+        description: "Перевірити Jira-gate (як у scheduled-запуску): регресія лише якщо є тікети"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,8 +24,111 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Працює лише для schedule і для ручного запуску з jira_gate=true.
+  # Для push і звичайного ручного запуску job пропускається, і регресія йде без Jira.
+  jira-gate:
+    name: Jira gate
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.jira_gate) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      count: ${{ steps.search.outputs.count }}
+      has_tickets: ${{ steps.search.outputs.has_tickets }}
+    env:
+      JIRA_BASE_URL: https://lukashchukvictor.atlassian.net
+      JIRA_JQL: labels = "api-testing" AND status = "Ready for QA" ORDER BY key ASC
+      JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+      JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+    steps:
+      - name: Require Jira secrets
+        run: |
+          missing=0
+          for v in JIRA_EMAIL JIRA_API_TOKEN; do
+            if [ -z "${!v}" ]; then
+              echo "::error title=Jira gate::Секрет $v не задано (Settings -> Secrets and variables -> Actions). Запуск за розкладом не пропускається мовчки."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+      - name: Verify Jira login (/myself)
+        run: |
+          set -uo pipefail
+          AUTH="$(printf '%s:%s' "$JIRA_EMAIL" "$JIRA_API_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          echo "AUTH=$AUTH" >> "$GITHUB_ENV"
+
+          code="$(curl -sS -o myself.json -w '%{http_code}' \
+            -H "Authorization: Basic $AUTH" -H 'Accept: application/json' \
+            "$JIRA_BASE_URL/rest/api/3/myself")" || code="000"
+
+          if [ "$code" != "200" ]; then
+            echo "::error title=Jira gate::Вхід у Jira не підтверджено: /myself повернув HTTP $code. Перевірте JIRA_EMAIL і JIRA_API_TOKEN."
+            exit 1
+          fi
+          # Анонімна або стороння відповідь (200 без акаунта) не є справжнім входом
+          if ! jq -e '(.accountId // "") != "" and (.active // true) == true' myself.json > /dev/null 2>&1; then
+            echo "::error title=Jira gate::/myself повернув 200, але без дійсного акаунта (схоже на анонімний доступ). Пошук тікетів небезпечний: 0 результатів не означає, що тікетів немає."
+            exit 1
+          fi
+          name="$(jq -r '.displayName // "unknown"' myself.json)"
+          echo "Вхід у Jira підтверджено: $name"
+          echo "JIRA_USER=$name" >> "$GITHUB_ENV"
+
+      - name: Search tickets
+        id: search
+        run: |
+          set -uo pipefail
+          : > issues.jsonl
+          token=""
+          for page in $(seq 1 20); do
+            body="$(jq -nc --arg jql "$JIRA_JQL" --arg t "$token" \
+              '{jql: $jql, fields: ["summary", "status", "labels"], maxResults: 100} + (if $t == "" then {} else {nextPageToken: $t} end)')"
+            code="$(curl -sS -o resp.json -w '%{http_code}' -X POST \
+              -H "Authorization: Basic $AUTH" -H 'Accept: application/json' -H 'Content-Type: application/json' \
+              -d "$body" "$JIRA_BASE_URL/rest/api/3/search/jql")" || code="000"
+            if [ "$code" != "200" ]; then
+              msg="$(jq -r '(.errorMessages // []) | join("; ")' resp.json 2>/dev/null || true)"
+              echo "::error title=Jira gate::Пошук /rest/api/3/search/jql повернув HTTP $code. ${msg}"
+              exit 1
+            fi
+            jq -c '.issues[]' resp.json >> issues.jsonl
+            last="$(jq -r 'if .isLast == false then "false" else "true" end' resp.json)"
+            token="$(jq -r '.nextPageToken // ""' resp.json)"
+            if [ "$last" = "true" ] || [ -z "$token" ]; then break; fi
+          done
+
+          count="$(wc -l < issues.jsonl | tr -d ' ')"
+          {
+            echo "### Jira gate"
+            echo
+            echo "Вхід: **$JIRA_USER**"
+            echo
+            echo "JQL: \`$JIRA_JQL\`"
+            echo
+            if [ "$count" -gt 0 ]; then
+              echo "Знайдено тікетів: **$count**. Регресію буде запущено."
+              echo
+              jq -r --arg base "$JIRA_BASE_URL" \
+                '"- [\(.key)](\($base)/browse/\(.key)) - \(.fields.summary | gsub("[|<>`\\[\\]\\r\\n]"; " ")) (\(.fields.status.name))"' issues.jsonl
+            else
+              echo "Тікетів не знайдено. Newman пропущено (це не помилка)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" -gt 0 ]; then
+            echo "has_tickets=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_tickets=false" >> "$GITHUB_OUTPUT"
+          fi
+
   newman:
     name: Run Postman collection
+    needs: jira-gate
+    # gate пропущено (push, звичайний ручний запуск) -> регресія без Jira;
+    # gate успішний -> лише коли знайдено тікети; gate впав -> newman не запускається
+    if: ${{ !cancelled() && (needs.jira-gate.result == 'skipped' || (needs.jira-gate.result == 'success' && needs.jira-gate.outputs.has_tickets == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -86,11 +196,12 @@ jobs:
         with:
           path: reports
 
-  deploy:
+  publish-report:
     name: Publish report to GitHub Pages
     needs: newman
-    # Публікуємо навіть якщо assertions впали, але не при скасуванні і не без звіту
-    if: ${{ always() && github.ref == 'refs/heads/main' && needs.newman.outputs.report == 'true' }}
+    # Лише коли newman справді відпрацював (success або failure, не skipped/cancelled) і звіт існує.
+    # Падіння assertions не заважає публікації.
+    if: ${{ always() && github.ref == 'refs/heads/main' && needs.newman.result != 'skipped' && needs.newman.result != 'cancelled' && needs.newman.outputs.report == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
