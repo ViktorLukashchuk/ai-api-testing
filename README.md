@@ -11,6 +11,7 @@ API-регресія для публічного [Swagger Petstore](https://pets
 collections/petstore-collection.json   Postman-колекція v2.1
 results/                               JSON-результати прогонів (не комітяться)
 reports/                               HTML-звіти (не комітяться)
+.github/workflows/newman.yml           CI: запуск колекції в GitHub Actions
 ```
 
 ## Сценарій колекції
@@ -45,7 +46,7 @@ npm install -g newman newman-reporter-htmlextra
 newman run collections/petstore-collection.json \
   --reporters cli,json,htmlextra \
   --reporter-json-export results/result.json \
-  --reporter-htmlextra-export reports/report.html
+  --reporter-htmlextra-export reports/index.html
 ```
 
 Інший стенд:
@@ -55,6 +56,25 @@ newman run collections/petstore-collection.json --env-var "baseUrl=https://your-
 ```
 
 Код виходу newman не нульовий, якщо хоч одна перевірка впала, тому команду можна використовувати в CI.
+
+## CI та звіт у GitHub Pages
+
+Workflow **API regression (Newman)** (`.github/workflows/newman.yml`) запускається на push у `main`
+(коли змінюється колекція або сам workflow) і вручну через **Actions → Run workflow**.
+
+Що він робить:
+
+1. Запускає колекцію через Newman 6 (Node 20) з репортерами `cli`, `json`, `htmlextra`.
+2. Завантажує артефакти: `newman-report` (`result.json`) і `newman-html-report` (`index.html`).
+3. На `main` окремим job публікує HTML-звіт у GitHub Pages через `actions/deploy-pages`, **навіть якщо assertions впали** (job Newman у такому разі лишається червоним).
+
+Звіт: https://viktorlukashchuk.github.io/ai-api-testing/ (оновлюється після кожного прогону на `main`).
+Короткі підсумки (assertions total/failed) також видно у Job summary запуску.
+
+### Одноразове налаштування Pages
+
+`Settings → Pages → Build and deployment → Source: GitHub Actions`.
+Без цього job публікації впаде з помилкою 404.
 
 ## Примітка
 
