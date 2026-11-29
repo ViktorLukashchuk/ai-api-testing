@@ -57,23 +57,64 @@ newman run collections/petstore-collection.json --env-var "baseUrl=https://your-
 
 Код виходу newman не нульовий, якщо хоч одна перевірка впала, тому команду можна використовувати в CI.
 
-## CI та звіт у GitHub Pages
+## CI, розклад і звіт у GitHub Pages
 
-Workflow **API regression (Newman)** (`.github/workflows/newman.yml`) запускається на push у `main`
-(коли змінюється колекція або сам workflow) і вручну через **Actions → Run workflow**.
+Workflow **API regression (Newman)** (`.github/workflows/newman.yml`) має три job-и:
+`jira-gate` -> `newman` -> `publish-report`.
 
-Що він робить:
+| Запуск | jira-gate | newman | publish-report |
+|--------|-----------|--------|----------------|
+| `push` у `main` (змінено колекцію або workflow) | пропущено | так | так |
+| Ручний запуск, `jira_gate = false` (за замовчуванням) | пропущено | так | так (на `main`) |
+| За розкладом: щопонеділка о **07:00 UTC** | так | лише якщо є тікети | лише якщо newman відпрацював |
+| Ручний запуск, `jira_gate = true` | так | лише якщо є тікети | лише якщо newman відпрацював |
 
-1. Запускає колекцію через Newman 6 (Node 20) з репортерами `cli`, `json`, `htmlextra`.
-2. Завантажує артефакти: `newman-report` (`result.json`) і `newman-html-report` (`index.html`).
-3. На `main` окремим job публікує HTML-звіт у GitHub Pages через `actions/deploy-pages`, **навіть якщо assertions впали** (job Newman у такому разі лишається червоним).
+- Падіння assertions не блокує публікацію звіту: `publish-report` виконується, якщо `newman` відпрацював (success або failure) і створив звіт. Якщо `newman` пропущено або скасовано, звіт не публікується.
+- Звіт: https://viktorlukashchuk.github.io/ai-api-testing/ (оновлюється після кожного прогону на `main`).
+- Артефакти запуску: `newman-report` (`result.json`) і `newman-html-report` (`index.html`). Підсумки assertions і знайдені тікети видно в Summary запуску.
 
-Звіт: https://viktorlukashchuk.github.io/ai-api-testing/ (оновлюється після кожного прогону на `main`).
-Короткі підсумки (assertions total/failed) також видно у Job summary запуску.
+### Jira-gate
+
+Перед регресією за розкладом job `jira-gate`:
+
+1. Перевіряє, що секрети `JIRA_EMAIL` і `JIRA_API_TOKEN` задані. Якщо ні, запуск **падає** з явною помилкою (не пропускається).
+2. Перевіряє вхід через `GET /rest/api/3/myself`. Якщо відповідь не 200 або в ній немає дійсного акаунта (Jira може відповісти анонімно: 200 і 0 тікетів), job падає. Нуль тікетів без підтвердженого входу не вважається результатом.
+3. Шукає тікети через `POST /rest/api/3/search/jql` за JQL:
+
+   ```
+   labels = "api-testing" AND status = "Ready for QA" ORDER BY key ASC
+   ```
+
+   Лейбл пишеться малими літерами через дефіс (як решта лейблів у проєкті, наприклад `international-payments`). Статус має точну назву `Ready for QA`. Змінити критерій можна в `JIRA_JQL` у `newman.yml`.
+4. Виводить знайдені тікети з посиланнями в Summary запуску. Якщо тікетів немає, `newman` пропускається, а запуск лишається зеленим.
+
+Адреса Jira (`JIRA_BASE_URL`) задана в `newman.yml`; це не секрет.
+
+### Налаштування секретів (одноразово)
+
+1. Створіть API-токен: https://id.atlassian.com/manage-profile/security/api-tokens -> **Create API token** (звичайний, не «with scopes»). Токен має належати акаунту, чий email ви вкажете в `JIRA_EMAIL`, і цей акаунт повинен бачити потрібні проєкти.
+2. Збережіть секрети (PowerShell):
+
+   ```
+   gh secret set JIRA_EMAIL --repo ViktorLukashchuk/ai-api-testing --body "<email акаунта Atlassian>"
+   gh secret set JIRA_API_TOKEN --repo ViktorLukashchuk/ai-api-testing
+   ```
+
+   Друга команда сама попросить значення: вставте токен у запит (його не буде видно в історії команд).
+
+### Ручна перевірка gate
+
+`Actions -> API regression (Newman) -> Run workflow`, прапорець **jira_gate** увімкнено:
+
+- секретів немає: job `jira-gate` червоний, `newman` не запускається;
+- секрети є, але тікетів немає: `jira-gate` зелений, `newman` пропущено;
+- є тікет із лейблом `api-testing` у статусі `Ready for QA`: `jira-gate` зелений, `newman` і `publish-report` виконуються.
+
+Запуск за розкладом працює лише з гілки за замовчуванням (`main`) і може запускатися з запізненням. У публічних репозиторіях GitHub вимикає schedule після 60 днів без активності; тоді його можна ввімкнути заново у вкладці Actions.
 
 ### Одноразове налаштування Pages
 
-`Settings → Pages → Build and deployment → Source: GitHub Actions`.
+`Settings -> Pages -> Build and deployment -> Source: GitHub Actions`.
 Без цього job публікації впаде з помилкою 404.
 
 ## Примітка
